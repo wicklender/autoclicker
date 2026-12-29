@@ -491,6 +491,19 @@ fn input_device_from_query(device_query: String) -> InputDevice {
     }
 }
 
+fn active_line(toggle: &AutoclickerState) -> String {
+    let names: Vec<&str> = [
+        (toggle.left, "left"),
+        (toggle.middle, "middle"),
+        (toggle.right, "right"),
+    ]
+    .iter()
+    .filter_map(|&(active, name)| active.then_some(name))
+    .collect();
+    let lock = if toggle.lock { "LOCKED: " } else { "" };
+    format!("Active: {lock}{}", names.join(", "))
+}
+
 fn print_active(toggle: &AutoclickerState) {
     let is_terminal = stdout().is_terminal();
 
@@ -498,20 +511,7 @@ fn print_active(toggle: &AutoclickerState) {
         print!("\x1b[0K");
     }
 
-    print!("Active: ");
-    if toggle.lock {
-        print!("LOCKED: ")
-    }
-    if toggle.left {
-        print!("left ")
-    }
-    if toggle.right {
-        if toggle.left {
-            print!(", ")
-        }
-        print!("right")
-    }
-    println!();
+    println!("{}", active_line(toggle));
 
     if is_terminal {
         print!("\x1b[1F");
@@ -694,5 +694,29 @@ fn choose_usize(message: impl std::fmt::Display, default: Option<usize>) -> usiz
         };
 
         return num;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_line_lists_every_button() {
+        let all = AutoclickerState {
+            left: true,
+            middle: true,
+            right: true,
+            lock: false,
+        };
+        assert_eq!(active_line(&all), "Active: left, middle, right");
+
+        let locked_middle = AutoclickerState {
+            middle: true,
+            lock: true,
+            ..Default::default()
+        };
+        assert_eq!(active_line(&locked_middle), "Active: LOCKED: middle");
+        assert_eq!(active_line(&AutoclickerState::default()), "Active: ");
     }
 }
