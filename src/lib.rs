@@ -2,11 +2,13 @@ mod args;
 mod bindings;
 mod capture;
 mod device;
+mod parent;
 pub mod timing;
 
 pub use args::{Args, Command};
 pub use bindings::{AutoclickerState, Bindings, Tracker};
 pub use capture::{Capture, CaptureStatus, key_label};
+pub use parent::{PARENT_PID_ENV, die_with_parent_if_requested};
 
 use std::{
     io::{IsTerminal, Write, stdout},
