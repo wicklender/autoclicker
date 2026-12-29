@@ -1,8 +1,9 @@
 mod args;
 mod bindings;
 mod device;
+pub mod timing;
 
-pub use args::Args;
+pub use args::{Args, Command};
 pub use bindings::{AutoclickerState, Bindings, Tracker};
 
 use std::{
@@ -17,11 +18,12 @@ use std::{
     time::Duration,
 };
 
+use timing::{Cooldown, JITTER_TABLE_SIZE, MIN_CYCLE_US};
+
 pub use device::{DeviceType, InputDevice, OutputDevice};
 use input_linux::{Key, KeyState, sys::input_event};
 
 const WAIT_KEY_RELEASE: std::time::Duration = std::time::Duration::from_millis(100);
-const JITTER_TABLE_SIZE: usize = 4096;
 
 pub struct KeyCode(u16);
 
@@ -42,11 +44,6 @@ pub struct StateNormal {
 
     cooldown: Cooldown,
     cooldown_pr: Duration,
-}
-
-pub enum Cooldown {
-    Static(Duration),
-    Jitter(Box<[Duration; JITTER_TABLE_SIZE]>),
 }
 
 impl StateNormal {
@@ -107,7 +104,7 @@ impl StateNormal {
 }
 
 pub struct StateLegacy {
-    cooldown: Duration,
+    cooldown: Cooldown,
     cooldown_pr: Duration,
 }
 
@@ -176,7 +173,7 @@ impl StateLegacy {
             shared.beep,
             receiver,
             &shared.output,
-            Cooldown::Static(self.cooldown),
+            self.cooldown,
             self.cooldown_pr,
         );
     }
@@ -195,6 +192,11 @@ fn autoclicker(
     cooldown: Cooldown,
     cooldown_pr: Duration,
 ) {
+    // Applies to this thread only, which is the one that sleeps between clicks.
+    if let Err(err) = timing::set_min_timer_slack() {
+        eprintln!("Warning: cannot reduce timer slack: {err}");
+    }
+
     let mut toggle = AutoclickerState::default();
     println!();
     print_active(&toggle);
@@ -289,9 +291,12 @@ impl TheClicker {
             command,
         }: Args,
     ) -> Self {
-        let output = OutputDevice::uinput_open(PathBuf::from("/dev/uinput"), "TheClicker").unwrap();
-
         let command = command.unwrap_or_else(command_from_user_input);
+
+        // Reject bad timing before touching any device.
+        let timing = cooldown_or_exit(&command);
+
+        let output = OutputDevice::uinput_open(PathBuf::from("/dev/uinput"), "TheClicker").unwrap();
 
         print!("Using args: `");
         if debug {
@@ -351,32 +356,6 @@ impl TheClicker {
                     input.grab(true).expect("Cannot grab input device!");
                 }
 
-                let cooldown = if jitter == 0 {
-                    Cooldown::Static(Duration::from_millis(cooldown))
-                } else {
-                    use rand::SeedableRng;
-                    use rand_distr::Distribution;
-
-                    let mut cooldowns = Box::new([Duration::ZERO; JITTER_TABLE_SIZE]);
-
-                    let mean = cooldown as f64 * 1_000.0;
-                    let jitter = jitter as f64 * 1_000.0;
-
-                    let ratio = mean / jitter;
-                    let shape = ratio * ratio;
-                    let scale = jitter / ratio;
-
-                    let gamma = rand_distr::Gamma::new(shape, scale)
-                        .expect("Cannot have zero cooldown with jitter");
-                    let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
-
-                    for c in cooldowns.iter_mut() {
-                        *c = Duration::from_micros(gamma.sample(&mut rng) as u64);
-                    }
-
-                    Cooldown::Jitter(cooldowns)
-                };
-
                 output.create();
 
                 Self {
@@ -395,18 +374,23 @@ impl TheClicker {
                             hold,
                         },
                         grab,
-                        cooldown,
-                        cooldown_pr: Duration::from_millis(cooldown_press_release),
+                        cooldown: timing,
+                        cooldown_pr: Duration::from_micros(cooldown_press_release),
                     }),
                 }
             }
             args::Command::RunLegacy {
                 device_query,
                 cooldown,
+                jitter,
                 cooldown_press_release,
             } => {
                 output.add_mouse_attributes(true);
-                println!("run-legacy -d{device_query:?} -c{cooldown} -C{cooldown_press_release}`");
+                print!("run-legacy -d{device_query:?} -c{cooldown} -C{cooldown_press_release}");
+                if jitter != 0 {
+                    print!(" -j{jitter}");
+                }
+                println!("`");
 
                 let input = input_device_from_query(device_query);
                 if input.filename.as_str() == "mice" {
@@ -426,8 +410,8 @@ impl TheClicker {
                         output: Arc::new(output),
                     },
                     variant: Variant::Legacy(StateLegacy {
-                        cooldown: Duration::from_millis(cooldown),
-                        cooldown_pr: Duration::from_millis(cooldown_press_release),
+                        cooldown: timing,
+                        cooldown_pr: Duration::from_micros(cooldown_press_release),
                     }),
                 }
             }
@@ -437,6 +421,28 @@ impl TheClicker {
     pub fn main_loop(self) {
         self.variant.run(self.shared);
     }
+}
+
+fn cooldown_or_exit(command: &Command) -> Cooldown {
+    let (interval_us, hold_us, jitter_us) = match *command {
+        Command::Run {
+            cooldown,
+            cooldown_press_release,
+            jitter,
+            ..
+        }
+        | Command::RunLegacy {
+            cooldown,
+            cooldown_press_release,
+            jitter,
+            ..
+        } => (cooldown, cooldown_press_release, jitter),
+    };
+
+    Cooldown::new(interval_us, hold_us, jitter_us).unwrap_or_else(|err| {
+        eprintln!("Error: {err}");
+        std::process::exit(6);
+    })
 }
 
 fn input_device_from_query(device_query: String) -> InputDevice {
@@ -503,13 +509,14 @@ fn command_from_user_input() -> args::Command {
 
     if legacy {
         eprintln!("\x1B[1;31mUsing legacy interface for PS/2 device\x1B[0;39m");
-        let mut cooldown = choose_usize("Choose cooldown, the min is 1ms", Some(25)) as u64;
+        let mut cooldown = choose_usize("Choose interval in microseconds", Some(25_000)) as u64;
         check_cooldown(&mut cooldown);
         let cooldown_press_release =
-            choose_usize("Choose cooldown between press and release", Some(0)) as u64;
+            choose_usize("Choose hold time in microseconds", Some(0)) as u64;
 
         args::Command::RunLegacy {
             device_query: input_device.path.to_str().unwrap().to_owned(),
+            jitter: 0,
             cooldown,
             cooldown_press_release,
         }
@@ -535,11 +542,11 @@ fn command_from_user_input() -> args::Command {
         );
         let grab = choose_yes("You want to grab the input device?", true);
         println!("Grab: {grab}");
-        let mut cooldown = choose_usize("Choose cooldown, the min is 1ms", Some(25)) as u64;
+        let mut cooldown = choose_usize("Choose interval in microseconds", Some(25_000)) as u64;
         check_cooldown(&mut cooldown);
-        let jitter = choose_usize("Choose jitter", Some(0)) as u64;
+        let jitter = choose_usize("Choose jitter in microseconds", Some(0)) as u64;
         let cooldown_press_release =
-            choose_usize("Choose cooldown between press and release", Some(0)) as u64;
+            choose_usize("Choose hold time in microseconds", Some(0)) as u64;
 
         std::thread::sleep(WAIT_KEY_RELEASE);
 
@@ -559,17 +566,12 @@ fn command_from_user_input() -> args::Command {
 }
 
 fn check_cooldown(cooldown: &mut u64) {
-    if *cooldown < 1 {
-        *cooldown = 1;
-        println!("\x1B[1;33mThe cooldown was set to \x1B[1;32m1ms\x1B[0;39m");
-        println!(
-            "\x1B[;32mYou can bypass this dialog by modifying the -c argument from the provided command args.\x1B[;39m"
-        );
+    if *cooldown < MIN_CYCLE_US {
+        *cooldown = MIN_CYCLE_US;
+        println!("The interval was set to {MIN_CYCLE_US} µs");
     }
-    if *cooldown < 25 {
-        println!(
-            "\x1B[1;33mThere are known cases in which the autoclicker might not work when the cooldown is less than \x1B[1;32m25ms!\x1B[0;39m"
-        );
+    if *cooldown < 25_000 {
+        println!("Some programs may miss clicks with an interval below 25000 µs");
     }
 }
 
