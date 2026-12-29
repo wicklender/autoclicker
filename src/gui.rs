@@ -145,7 +145,7 @@ impl Gui {
         );
         legacy.emit(sender, Msg::Refresh);
 
-        let rows = BIND_NAMES
+        let rows: Vec<BindRow> = BIND_NAMES
             .iter()
             .enumerate()
             .map(|(index, name)| {
@@ -360,7 +360,8 @@ impl Gui {
         let settings = match self.settings() {
             Ok(settings) => settings,
             Err(err) => {
-                self.set_status(&format!("Not started: {err}"));
+                // Too long for the one-line status field.
+                self.report("Not started. See below.", &err);
                 return;
             }
         };
@@ -391,7 +392,11 @@ impl Gui {
         for message in messages {
             match message {
                 child::Output::Beep => dialog::beep(dialog::BeepType::Default),
-                child::Output::Active(line) => self.set_status(&format!("Running. {line}")),
+                child::Output::Active(line) => {
+                    let line = line.trim_end();
+                    let none = if line.ends_with(':') { " none" } else { "" };
+                    self.set_status(&format!("Running. {line}{none}"));
+                }
                 child::Output::Error(line) => self.add_error(&line),
             }
         }
