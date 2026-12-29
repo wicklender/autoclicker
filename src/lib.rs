@@ -9,7 +9,10 @@ use std::{
     io::{IsTerminal, Write, stdout},
     os::fd::AsRawFd,
     path::PathBuf,
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        mpsc::{self, TryRecvError},
+    },
     thread,
     time::Duration,
 };
@@ -130,7 +133,8 @@ impl StateLegacy {
             let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
             loop {
                 let Ok(len) = nix::unistd::read(fd, &mut data) else {
-                    panic!("Cannot read from input device!");
+                    eprintln!("Cannot read from input device!");
+                    std::process::exit(1);
                 };
 
                 if len != 3 {
@@ -178,6 +182,12 @@ impl StateLegacy {
     }
 }
 
+/// Without the reader thread nothing can stop an active clicker, so exit.
+fn reader_stopped() -> ! {
+    eprintln!("The input reader stopped. The Clicker will terminate!");
+    std::process::exit(1);
+}
+
 fn autoclicker(
     beep: bool,
     receiver: std::sync::mpsc::Receiver<AutoclickerState>,
@@ -190,11 +200,20 @@ fn autoclicker(
     print_active(&toggle);
 
     for i in (0..JITTER_TABLE_SIZE).cycle() {
-        if let Some(recv) = if toggle.left | toggle.middle | toggle.right {
-            receiver.try_recv().ok()
+        let update = if toggle.left | toggle.middle | toggle.right {
+            match receiver.try_recv() {
+                Ok(state) => Some(state),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => reader_stopped(),
+            }
         } else {
-            receiver.recv().ok()
-        } {
+            match receiver.recv() {
+                Ok(state) => Some(state),
+                Err(_) => reader_stopped(),
+            }
+        };
+
+        if let Some(recv) = update {
             toggle = recv;
 
             if beep {
