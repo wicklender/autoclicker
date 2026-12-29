@@ -353,6 +353,12 @@ impl TheClicker {
 
                 if grab {
                     output.copy_attributes(debug, &input);
+                    // Grabbing while a key is held (Enter from the shell, Space
+                    // on the GUI's Start button) hides its release from the
+                    // desktop, which then sees the key as stuck.
+                    if !input.wait_for_keys_released(Duration::from_secs(2)) {
+                        eprintln!("Warning: a key is still held on the device; grabbing anyway");
+                    }
                     input.grab(true).expect("Cannot grab input device!");
                 }
 

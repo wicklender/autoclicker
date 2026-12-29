@@ -4,7 +4,8 @@ use std::{
     os::fd::AsRawFd,
     path::PathBuf,
     process::exit,
-    time::SystemTime,
+    thread,
+    time::{Duration, Instant, SystemTime},
 };
 
 use input_linux::{
@@ -145,6 +146,26 @@ impl InputDevice {
 
     pub fn grab(&self, grab: bool) -> io::Result<()> {
         self.handler.grab(grab)
+    }
+
+    /// True while any key or button on the device is held down.
+    pub fn any_key_down(&self) -> bool {
+        // One bit per key code, up to KEY_MAX (0x2ff).
+        let mut bits = [0u8; 96];
+        self.handler.key_state(&mut bits).is_ok() && bits.iter().any(|&byte| byte != 0)
+    }
+
+    /// Waits for every key to be released. Returns `false` if one is still
+    /// held after `timeout`.
+    pub fn wait_for_keys_released(&self, timeout: Duration) -> bool {
+        let start = Instant::now();
+        while self.any_key_down() {
+            if start.elapsed() >= timeout {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        true
     }
 
     pub fn empty_read_buffer(&self) {
