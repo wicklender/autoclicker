@@ -371,7 +371,7 @@ impl TheClicker {
                 println!("`");
 
                 let input = input_device_from_query(device_query);
-                if input.filename.starts_with("mouse") && input.filename.as_str() == "mice" {
+                if input.filename.starts_with("mouse") || input.filename == "mice" {
                     eprintln!("Use the run-legacy for legacy devices");
                     std::process::exit(4);
                 }
