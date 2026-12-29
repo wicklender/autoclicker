@@ -21,4 +21,8 @@ pub fn die_with_parent_if_requested() {
         eprintln!("The GUI that started this clicker is gone. Exiting.");
         std::process::exit(7);
     }
+
+    // Started through /proc/self/exe, so the kernel named the process "exe".
+    // SAFETY: the pointer is a NUL-terminated string that outlives the call.
+    unsafe { nix::libc::prctl(nix::libc::PR_SET_NAME, c"theclicker".as_ptr()) };
 }
