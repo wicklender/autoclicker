@@ -475,15 +475,19 @@ fn input_device_from_query(device_query: String) -> InputDevice {
         }
 
         if device_query.starts_with('/') {
-            let Ok(device) = InputDevice::dev_open(PathBuf::from(&device_query)) else {
-                eprintln!("Cannot open device: {device_query}");
-                std::process::exit(2);
+            let device = match InputDevice::dev_open(PathBuf::from(&device_query)) {
+                Ok(device) => device,
+                Err(err) => {
+                    eprintln!("Cannot open device {device_query}: {err}");
+                    eprintln!("Invalid device or no access to it. See README: Permissions.");
+                    std::process::exit(1);
+                }
             };
             break 'try_set_input device;
         } else {
             let Some(device) = InputDevice::find_device(&device_query) else {
                 eprintln!("Cannot find device: {device_query}");
-
+                eprintln!("If it exists, check read access to /dev/input. See README: Permissions.");
                 std::process::exit(3);
             };
             break 'try_set_input device;

@@ -49,14 +49,7 @@ impl InputDevice {
                 .join(std::fs::read_link(&path).unwrap().file_name().unwrap());
         }
 
-        let file = match File::open(&path) {
-            Ok(file) => file,
-            Err(err) => {
-                println!("Error: {}", err);
-                println!("Invalid device OR Not having access to the file, try as root!");
-                exit(1);
-            }
-        };
+        let file = File::open(&path).map_err(|err| err.to_string())?;
 
         let handler = EvdevHandle::new(file);
 
@@ -74,8 +67,11 @@ impl InputDevice {
     }
 
     pub fn devices() -> Vec<InputDevice> {
-        fs::read_dir("/dev/input")
-            .unwrap()
+        let Ok(entries) = fs::read_dir("/dev/input") else {
+            return Vec::new();
+        };
+
+        entries
             .filter_map(|res| res.ok())
             .filter_map(|entry| {
                 if let Ok(ty) = entry.file_type()
@@ -181,21 +177,21 @@ impl OutputDevice {
         let file = match fs::OpenOptions::new().write(true).open(&path) {
             Ok(file) => file,
             Err(err) => {
-                println!("Error: {}", err);
+                eprintln!("Error: cannot open {}: {err}", path.display());
                 match err.raw_os_error() {
                     Some(13) => {
-                        println!(
-                            "Not having permissions to create device, add the input group to your use then logout or run as root!"
+                        eprintln!(
+                            "No permission to create the virtual device. See README: Permissions."
                         );
                     }
                     Some(19) => {
-                        println!("You probably updated your system and didn't reboot!");
-                        println!(
+                        eprintln!("You probably updated your system and didn't reboot!");
+                        eprintln!(
                             "Or you are using an linux kernel compiled without the uinput module!"
                         );
                     }
                     _ => {
-                        println!("Not having access to create device, try as root!");
+                        eprintln!("Cannot create the virtual device. See README: Permissions.");
                     }
                 }
                 exit(1);
@@ -305,7 +301,7 @@ impl OutputDevice {
                 .to_owned(),
         ];
         self.write(&events)
-            .expect("Cannot send key event: {events:?}");
+            .expect("Cannot send key event");
     }
 }
 
