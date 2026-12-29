@@ -1,10 +1,12 @@
 mod args;
 mod bindings;
+mod capture;
 mod device;
 pub mod timing;
 
 pub use args::{Args, Command};
 pub use bindings::{AutoclickerState, Bindings, Tracker};
+pub use capture::{Capture, CaptureStatus, key_label};
 
 use std::{
     io::{IsTerminal, Write, stdout},
