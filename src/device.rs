@@ -14,8 +14,6 @@ use input_linux::{
     sys::{BUS_USB, input_event},
 };
 
-use crate::{choose_usize, choose_yes};
-
 const VENDOR: u16 = 0x3232;
 const VERSION: u16 = 0x1234;
 const PRODUCT: u16 = 0x5678;
@@ -103,41 +101,6 @@ impl InputDevice {
         devices
             .into_iter()
             .find(|device| device.name.trim().contains(device_name))
-    }
-
-    pub fn select_device() -> InputDevice {
-        loop {
-            let mut devices = Self::devices();
-
-            devices.retain(|device| {
-                let Ok(event_bits) = device.handler.event_bits() else {
-                    return true;
-                };
-
-                event_bits.get(EventKind::Key)
-            });
-
-            println!("Select input device: ");
-            for device in devices.iter().enumerate() {
-                println!("\t{}: Device: {}", device.0, device.1.name);
-            }
-
-            let num = choose_usize("", None);
-
-            if num >= devices.len() {
-                println!("Is to large!");
-                continue;
-            }
-
-            if choose_yes(
-                format!("Device selected: {}, Is Ok", devices[num].name),
-                true,
-            ) {
-                let device = devices.remove(num);
-
-                return device;
-            }
-        }
     }
 
     pub fn read(&self, events: &mut [input_event]) -> io::Result<usize> {

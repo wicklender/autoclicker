@@ -11,7 +11,7 @@ pub use capture::{Capture, CaptureStatus, key_label};
 pub use parent::{PARENT_PID_ENV, die_with_parent_if_requested};
 
 use std::{
-    io::{IsTerminal, Write, stdout},
+    io::{IsTerminal, stdout},
     os::fd::AsRawFd,
     path::PathBuf,
     sync::{
@@ -22,25 +22,10 @@ use std::{
     time::Duration,
 };
 
-use timing::{Cooldown, JITTER_TABLE_SIZE, MIN_CYCLE_US};
+use timing::{Cooldown, JITTER_TABLE_SIZE};
 
 pub use device::{DeviceType, InputDevice, OutputDevice};
 use input_linux::{Key, KeyState, sys::input_event};
-
-const WAIT_KEY_RELEASE: std::time::Duration = std::time::Duration::from_millis(100);
-
-pub struct KeyCode(u16);
-
-impl std::fmt::Display for KeyCode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let code = self.0;
-        f.write_fmt(format_args!("KeyCode: {code}"))?;
-        if let Ok(key) = Key::from_code(code) {
-            f.write_fmt(format_args!(", Key: {key:?}"))?;
-        }
-        Ok(())
-    }
-}
 
 pub struct StateNormal {
     bindings: Bindings,
@@ -288,15 +273,7 @@ pub struct TheClicker {
 }
 
 impl TheClicker {
-    pub fn new(
-        Args {
-            debug,
-            beep,
-            command,
-        }: Args,
-    ) -> Self {
-        let command = command.unwrap_or_else(command_from_user_input);
-
+    pub fn new(debug: bool, beep: bool, command: Command) -> Self {
         // Reject bad timing before touching any device.
         let timing = cooldown_or_exit(&command);
 
@@ -310,7 +287,7 @@ impl TheClicker {
             print!("--beep ")
         }
         match command {
-            args::Command::Run {
+            Command::Run {
                 device_query,
                 left_bind,
                 middle_bind,
@@ -389,7 +366,7 @@ impl TheClicker {
                     }),
                 }
             }
-            args::Command::RunLegacy {
+            Command::RunLegacy {
                 device_query,
                 cooldown,
                 jitter,
@@ -507,181 +484,6 @@ fn print_active(toggle: &AutoclickerState) {
 
     if is_terminal {
         print!("\x1b[1F");
-    }
-}
-
-fn command_from_user_input() -> args::Command {
-    let input_device = InputDevice::select_device();
-
-    println!("Device name: {}", input_device.name);
-
-    let legacy = input_device.filename.starts_with("mouse");
-
-    if legacy {
-        eprintln!("\x1B[1;31mUsing legacy interface for PS/2 device\x1B[0;39m");
-        let mut cooldown = choose_usize("Choose interval in microseconds", Some(25_000)) as u64;
-        check_cooldown(&mut cooldown);
-        let cooldown_press_release =
-            choose_usize("Choose hold time in microseconds", Some(0)) as u64;
-
-        args::Command::RunLegacy {
-            device_query: input_device.path.to_str().unwrap().to_owned(),
-            jitter: 0,
-            cooldown,
-            cooldown_press_release,
-        }
-    } else {
-        let lock_unlock_bind = choose_yes(
-            "Lock Unlock mode, useful for mouse without side buttons",
-            false,
-        )
-        .then(|| choose_key(&input_device, "lock_unlock_bind"));
-
-        let left_bind = choose_yes("You want a binding for left autoclicker?", true)
-            .then(|| choose_key(&input_device, "left_bind"));
-        let middle_bind = choose_yes("You want a binding for middle autoclicker?", false)
-            .then(|| choose_key(&input_device, "middle_bind"));
-        let right_bind = choose_yes("You want a binding for right autoclicker?", true)
-            .then(|| choose_key(&input_device, "right_bind"));
-        let hold = choose_yes("You want to hold the bind / active hold_mode?", true);
-        println!(
-            "\x1B[1;33mWarning: if you enable grab mode you can get softlocked\x1B[0;39m, if the compositor will not use TheClicker device."
-        );
-        println!(
-            "If the device input is grabbed, the input device will be emulated by TheClicker, and when you press a binding that will not be sent"
-        );
-        let grab = choose_yes("You want to grab the input device?", true);
-        println!("Grab: {grab}");
-        let mut cooldown = choose_usize("Choose interval in microseconds", Some(25_000)) as u64;
-        check_cooldown(&mut cooldown);
-        let jitter = choose_usize("Choose jitter in microseconds", Some(0)) as u64;
-        let cooldown_press_release =
-            choose_usize("Choose hold time in microseconds", Some(0)) as u64;
-
-        std::thread::sleep(WAIT_KEY_RELEASE);
-
-        args::Command::Run {
-            left_bind,
-            right_bind,
-            middle_bind,
-            hold,
-            grab,
-            lock_unlock_bind,
-            cooldown,
-            jitter,
-            cooldown_press_release,
-            device_query: input_device.path.to_str().unwrap().to_owned(),
-        }
-    }
-}
-
-fn check_cooldown(cooldown: &mut u64) {
-    if *cooldown < MIN_CYCLE_US {
-        *cooldown = MIN_CYCLE_US;
-        println!("The interval was set to {MIN_CYCLE_US} µs");
-    }
-    if *cooldown < 25_000 {
-        println!("Some programs may miss clicks with an interval below 25000 µs");
-    }
-}
-
-fn choose_key(input_device: &InputDevice, name: &str) -> u16 {
-    let mut events: [input_linux::sys::input_event; 1] = unsafe { std::mem::zeroed() };
-    std::thread::sleep(WAIT_KEY_RELEASE);
-    println!("\x1B[1;33mWaiting for key presses from the selected device\x1B[22;39m");
-    _ = input_device.grab(true);
-    loop {
-        input_device.empty_read_buffer();
-        println!("Choose key for {name}:");
-        'outer: {
-            let mut result;
-            while let Ok(len) = {
-                result = input_device.read(&mut events);
-                &result
-            } {
-                for event in &events[..*len] {
-                    if event.type_ == input_linux::sys::EV_KEY as u16
-                        && matches!(event.value, 1 | 2)
-                    {
-                        break 'outer;
-                    }
-                }
-            }
-            eprintln!(
-                "\x1B[1;31mCaptured device error: {}\x1B[22;39m",
-                result.err().unwrap()
-            );
-            eprintln!("\x1B[1;33mThe Clicker will terminate!\x1B[22;39m");
-            eprintln!();
-            std::process::exit(1);
-        }
-        _ = input_device.grab(false);
-
-        println!("\t{}", KeyCode(events[0].code));
-
-        if matches!(
-            events[0].code as i32,
-            input_linux::sys::KEY_LEFTCTRL | input_linux::sys::KEY_C
-        ) {
-            println!("\x1B[1;31mThis key is blacklisted\x1B[22;39m");
-            std::process::exit(10);
-        }
-
-        if choose_yes("You want to choose this", true) {
-            break events[0].code;
-        }
-    }
-}
-
-fn choose_yes(message: impl std::fmt::Display, default: bool) -> bool {
-    println!(
-        "\x1B[1;39m{message} [{}]\x1B[0;39m",
-        if default { "Y/n" } else { "y/N" }
-    );
-    print!("-> ");
-    _ = std::io::stdout().flush();
-
-    let response = std::io::stdin()
-        .lines()
-        .next()
-        .expect("Cannot read from stdin")
-        .expect("Cannot read from stdin");
-
-    matches!(response.as_str().trim(), "Yes" | "yes" | "Y" | "y")
-        || (default && response.is_empty())
-}
-
-fn choose_usize(message: impl std::fmt::Display, default: Option<usize>) -> usize {
-    loop {
-        print!(
-            "\x1B[1;39m{message} {} \x1B[1;32m",
-            if let Some(default) = default {
-                format!("[\x1B[1;32m{default}\x1B[0;39m]\x1B[0;39m:")
-            } else {
-                "->".to_owned()
-            }
-        );
-        _ = std::io::stdout().flush();
-        let response = std::io::stdin()
-            .lines()
-            .next()
-            .expect("Cannot read from stdin")
-            .expect("Cannot read from stdin");
-        print!("\x1B[0;39m");
-        _ = std::io::stdout().flush();
-
-        if let Some(default) = default
-            && response.is_empty()
-        {
-            return default;
-        }
-
-        let Ok(num) = response.parse::<usize>() else {
-            println!("{response:?} Is not a number!");
-            continue;
-        };
-
-        return num;
     }
 }
 

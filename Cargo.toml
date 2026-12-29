@@ -4,12 +4,13 @@ version = "0.4.0"
 edition = "2024"
 license = "MIT"
 authors = ["konkitoman"]
-description = "A simple autoclicker cli that works on (x11/wayland)"
+description = "A simple autoclicker with a GUI and CLI for Linux (X11/Wayland)"
 repository = "https://github.com/konkitoman/autoclicker"
 keywords = ["autoclicker", "theclicker"]
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+fltk = { version = "1.5", features = ["use-wayland"] }
 input-linux = "0.7.1"
 clap = { version = "4.5.53", features = ["derive"] }
 nix = "0.30.1"
