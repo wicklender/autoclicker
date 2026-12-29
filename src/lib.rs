@@ -1,7 +1,9 @@
 mod args;
+mod bindings;
 mod device;
 
 pub use args::Args;
+pub use bindings::{AutoclickerState, Bindings, Tracker};
 
 use std::{
     io::{IsTerminal, Write, stdout},
@@ -31,22 +33,8 @@ impl std::fmt::Display for KeyCode {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-pub struct AutoclickerState {
-    left: bool,
-    middle: bool,
-    right: bool,
-    lock: bool,
-}
-
 pub struct StateNormal {
-    left_bind: Option<u16>,
-    middle_bind: Option<u16>,
-    right_bind: Option<u16>,
-
-    lock_unlock_bind: Option<u16>,
-
-    hold: bool,
+    bindings: Bindings,
     grab: bool,
 
     cooldown: Cooldown,
@@ -66,18 +54,11 @@ impl StateNormal {
         let input = shared.input;
         let output = shared.output.clone();
 
-        let left_bind = self.left_bind;
-        let middle_bind = self.middle_bind;
-        let right_bind = self.right_bind;
-
         let debug = shared.debug;
         let grab = self.grab;
 
-        let mut state = AutoclickerState::default();
-        let hold = self.hold;
-
-        state.lock = self.lock_unlock_bind.is_some();
-        _ = transmitter.send(state);
+        let mut tracker = Tracker::new(self.bindings);
+        _ = transmitter.send(tracker.state());
 
         thread::spawn(move || {
             loop {
@@ -96,46 +77,16 @@ impl StateNormal {
                         println!("Event: {:?}", event);
                     }
 
-                    let mut used = false;
-                    let old_state = state;
+                    let old_state = tracker.state();
+                    let used = tracker.handle(event.type_, event.code, event.value);
 
-                    let pressed = matches!(event.value, 1 | 2);
-
-                    if !state.lock {
-                        for (bind, state) in [
-                            (left_bind, &mut state.left),
-                            (right_bind, &mut state.right),
-                            (middle_bind, &mut state.middle),
-                        ] {
-                            if let Some(bind) = bind
-                                && event.code == bind
-                            {
-                                if hold {
-                                    if pressed != *state {
-                                        *state = pressed;
-                                    }
-                                } else if pressed {
-                                    *state = !*state;
-                                }
-                                used = true;
-                            }
-                        }
-                    }
-
-                    if let Some(bind) = self.lock_unlock_bind
-                        && event.code == bind
-                        && pressed
-                    {
-                        state.lock = !state.lock;
-                    }
-
-                    if old_state != state {
-                        transmitter.send(state).unwrap();
+                    if old_state != tracker.state() {
+                        transmitter.send(tracker.state()).unwrap();
                     }
 
                     if grab && !used {
                         output
-                            .write(&events)
+                            .write(std::slice::from_ref(event))
                             .expect("Cannot write to virtual device!");
                     }
                 }
@@ -417,11 +368,13 @@ impl TheClicker {
                         output: Arc::new(output),
                     },
                     variant: Variant::Normal(StateNormal {
-                        left_bind,
-                        middle_bind,
-                        right_bind,
-                        lock_unlock_bind,
-                        hold,
+                        bindings: Bindings {
+                            left: left_bind,
+                            middle: middle_bind,
+                            right: right_bind,
+                            lock_unlock: lock_unlock_bind,
+                            hold,
+                        },
                         grab,
                         cooldown,
                         cooldown_pr: Duration::from_millis(cooldown_press_release),
