@@ -463,7 +463,7 @@ fn list_devices(legacy: bool) -> Vec<(PathBuf, String)> {
     let mut found: Vec<(u32, PathBuf, String)> = InputDevice::devices()
         .into_iter()
         .filter_map(|device| {
-            let number = device.filename.strip_prefix(prefix)?.parse().ok()?;
+            let number: u32 = device.filename.strip_prefix(prefix)?.parse().ok()?;
             let usable = legacy
                 || device
                     .handler
@@ -474,9 +474,12 @@ fn list_devices(legacy: bool) -> Vec<(PathBuf, String)> {
             }
 
             let suffix = format!("-{}", device.filename);
-            let name = device.name.strip_suffix(&suffix).unwrap_or(&device.name);
+            let name = device
+                .name
+                .strip_suffix(suffix.as_str())
+                .unwrap_or(&device.name);
             let name = name.trim_end_matches('\0').trim();
-            let name = if name.is_empty() { "PS/2 mouse" } else { name };
+            let name = if name.is_empty() { "Legacy mouse" } else { name };
             // The node name keeps every entry unique; FLTK merges duplicates.
             let text = menu_label(&format!("{name} ({})", device.filename));
             Some((number, device.path, text))

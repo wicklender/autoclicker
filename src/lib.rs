@@ -63,7 +63,7 @@ impl StateNormal {
 
                 for event in &events[0..len] {
                     if debug {
-                        println!("Event: {:?}", event);
+                        println!("Event: {event:?}");
                     }
 
                     let old_state = tracker.state();

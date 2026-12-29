@@ -52,7 +52,7 @@ impl InputDevice {
 
         let handler = EvdevHandle::new(file);
 
-        let name_bytes = handler.device_name().unwrap_or(vec![]);
+        let name_bytes = handler.device_name().unwrap_or_default();
         let name = String::from_utf8_lossy(&name_bytes);
 
         let name = format!("{name}-{}", path.file_name().unwrap().to_str().unwrap());
