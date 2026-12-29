@@ -1,48 +1,107 @@
-# Simple CLI autoclicker for linux
-[![Crates.io](https://img.shields.io/crates/v/theclicker.svg)](https://crates.io/crates/theclicker)
+# TheClicker (fork with microsecond timing and a GUI)
 
-Works on both xorg and wayland by utilising uinput and evdev!
+An autoclicker for Linux that works on X11 and Wayland through uinput and evdev.
 
-## Running
-![Running](images/running.png)
+This is a fork of [konkitoman/autoclicker](https://github.com/konkitoman/autoclicker)
+(TheClicker 0.4.0) by konkitoman, under the same MIT license (see `LICENSE`).
 
-## Install
-```cargo install theclicker```
+## What changed
 
-[![Packaging status](https://repology.org/badge/vertical-allrepos/theclicker.svg?exclude_unsupported=1)](https://repology.org/project/theclicker/versions)
-
-## To run TheClicker
-
-Run `theclicker`
-
-Select your input device.
-
-If it is not a legacy device, for example: `/dev/input/mouse{N}` or `/dev/input/mice`, choose the binding for left and right by pressing then confirming.
-I recommend hold and grab mode.
-
-Grab mode has been tested on KDE Plasma Wayland `6.2.5` and `6.5.4`
-
-You can use `--help` to see more information!
+- **Breaking:** `-c`, `-C` and `-j` are now **microseconds**, not milliseconds.
+  Multiply old values by 1000: `-c25` becomes `-c25000`. An old script with a
+  value of 100 or more will run 1000 times faster than before.
+- A window replaces the interactive terminal prompts.
+- `interval + hold` must be at least 100 µs.
+- `run-legacy` accepts `-j`.
 
 ## Build
 
-If you don't have Rust installed you can install rust from [rustup](https://rustup.rs/)
+Needs Rust 1.88 or newer ([rustup](https://rustup.rs/)), CMake, Git, a C++17
+compiler and the X11 and Wayland development files. Debian/Ubuntu:
 
-You need to have the stable toolchain installed!
+```sh
+sudo apt install cmake git g++ libx11-dev libxext-dev libxft-dev \
+  libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libpango1.0-dev \
+  libgl1-mesa-dev libglu1-mesa-dev libwayland-dev wayland-protocols \
+  libdbus-1-dev libxkbcommon-dev
+cargo build --release
+```
 
-Then run: `cargo build --release`
+The binary is `target/release/theclicker`; `cargo install --path .` installs it.
+(`cargo install theclicker` would install the original, not this fork.)
 
-The binary path will be: `./target/release/theclicker`
+## Permissions
 
-# Problems?
+Do not run the window as root. Give your user access to the devices instead:
 
-## Crashes
-Add your user to the input group, (may not work on all systems): `sudo usermod -aG input $USER`
+```sh
+sudo usermod -aG input "$USER"
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' \
+  | sudo tee /etc/udev/rules.d/99-theclicker-uinput.rules
+echo uinput | sudo tee /etc/modules-load.d/uinput.conf
+sudo modprobe uinput
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
 
-Bazzite specific add your user to group: `ujust add-user-to-input-group`
+Then log out and back in. **Be aware:** members of `input` can read every
+keystroke and inject input, and so can any program they run.
 
-Or try running as root: 
+On Bazzite, add the group with `ujust add-user-to-input-group`.
 
-Move the executable to /usr/local/bin: `sudo install -o root -g root -m 0755 $(which theclicker) /usr/local/bin/`
+## Use
 
-Execute: `sudo theclicker`
+Run `theclicker` with no subcommand to open the window.
+
+1. Choose the device that has your trigger buttons.
+2. Press **Capture** next to a binding, then press and release a key or button.
+   Capture ends after 10 seconds; **Cancel** or Esc stops it. Left Ctrl and C
+   cannot be bound.
+3. Set the timing and press **Start**. **Stop** ends the clicker.
+
+**Hold mode** clicks while the key is held; otherwise it toggles.
+**Lock/unlock** enables and disables the other bindings, which lets you bind
+the normal mouse buttons. It starts locked.
+
+**Grab mode** hides the device from the desktop and re-sends its events through
+the virtual device, minus your bindings. If the desktop ignores the virtual
+device, that input stops working: keep a second mouse or keyboard at hand, and
+press Stop. Grab mode was tested by the original author on KDE Plasma Wayland
+6.2.5 and 6.5.4. It does not forward absolute axes, so avoid it for touchpads
+and tablets.
+
+**Legacy mode** is for PS/2 devices (`/dev/input/mouseN`): left and right
+toggle their clickers, and middle locks and unlocks. It starts locked.
+
+**Beep** uses the system or terminal bell. It can be silent, especially on
+Wayland when the window was not started from a terminal.
+
+## Command line
+
+```sh
+theclicker run -d /dev/input/event5 -l 275 -r 276 -H -c 25000 -C 0
+theclicker run-legacy -d /dev/input/mouse0 -c 25000 -j 2000
+theclicker run --help
+```
+
+| Flag | Meaning (microseconds) | Default |
+|------|------------------------|---------|
+| `-c` | interval: delay after release, before the next press | 25000 |
+| `-C` | hold: press to release | 0 |
+| `-j` | jitter: standard deviation of the interval | 0 |
+
+Exit codes: 1 device or uinput error, 3 device not found, 4 legacy device given
+to `run`, 5 `/dev/input/mice` given to `run-legacy`, 6 bad timing, 7 the window
+that started the clicker is gone.
+
+## Timing
+
+One click takes about `hold + interval` plus a little system overhead. The
+clicking thread sets its timer slack to 1 ns (the usual default is 50 µs) and
+sleeps; it never busy-waits. Accuracy still depends on your kernel and load, and
+many programs miss clicks faster than 25000 µs. Measure yours with
+`scripts/bench.py` (see `TESTING.md`).
+
+Jitter follows a gamma distribution around the interval. Samples that would make
+`interval + hold` shorter than 100 µs are raised, which also raises the average
+when jitter is large. As in the original, the random sequence is the same on
+every run and repeats after 4096 clicks.
