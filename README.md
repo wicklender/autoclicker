@@ -24,7 +24,14 @@ sudo apt install cmake git g++ libx11-dev libxext-dev libxft-dev \
   libxinerama-dev libxcursor-dev libxrender-dev libxfixes-dev libpango1.0-dev \
   libgl1-mesa-dev libglu1-mesa-dev libwayland-dev wayland-protocols \
   libdbus-1-dev libxkbcommon-dev
-cargo build --release
+```
+Arch based systems:
+
+```sh
+sudo pacman -Syu --needed base-devel cmake git github-cli unzip rustup \
+  libx11 libxext libxft libxinerama libxcursor libxrender libxfixes pango \
+  mesa glu wayland wayland-protocols libxkbcommon dbus
+rustup default stable
 ```
 
 The binary is `target/release/theclicker`; `cargo install --path .` installs it.
